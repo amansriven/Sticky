@@ -10,8 +10,8 @@
 # folder, where `sticky install-agent` can't load a LaunchAgent. The app's
 # Overview has a Start Recording button instead.
 cask "sticky-app" do
-  version "0.3.1"
-  sha256 "80c9347e6c2be1dc0c3ada6d9fd15ed7f1dba4182c8f567a853b74097796116b"
+  version "0.3.2"
+  sha256 "243c9fd349ce0ef088eb5fd058b2c98b8fff3eac16df69f5e67cf9d489683e64"
 
   url "https://github.com/amansriven/Sticky/releases/download/v#{version}/Sticky-#{version}-unsigned.zip"
   name "Sticky"
