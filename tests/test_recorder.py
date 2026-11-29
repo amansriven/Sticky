@@ -408,5 +408,24 @@ class LogCommandTests(TempDB):
         self.assertEqual(code, 2)
 
 
+class PurgeDuringStreamTests(TempDB):
+    def test_purges_while_log_stream_keeps_running(self):
+        # A healthy `log stream` can run for weeks without exiting; the daily
+        # purge has to happen inside it, not only between streams.
+        from sticky import recorder as recorder_module
+
+        calls = []
+        real = self.store.purge
+        self.store.purge = lambda *a, **k: calls.append(1) or real(*a, **k)
+        saved = (recorder_module.PURGE_EVERY_SECONDS, recorder_module.FIRST_HEARTBEAT_SECONDS)
+        recorder_module.PURGE_EVERY_SECONDS = recorder_module.FIRST_HEARTBEAT_SECONDS = 0
+        try:
+            rec = self.replay()  # one stream, no restarts
+        finally:
+            recorder_module.PURGE_EVERY_SECONDS, recorder_module.FIRST_HEARTBEAT_SECONDS = saved
+        self.assertEqual(rec.counts["restarts"], 0)
+        self.assertGreater(len(calls), 1)  # at start, and again during the stream
+
+
 if __name__ == "__main__":
     unittest.main()

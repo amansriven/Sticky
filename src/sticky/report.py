@@ -12,11 +12,33 @@ from pathlib import Path
 from typing import Callable
 
 from . import __version__
-from .diagnose import diagnose, ignored_by, service_name
+from .diagnose import diagnose_window, ignored_by, service_name
 from .identity import code_path_for
 from .store import Store, now_ts, parse_duration, ts_ago
 
 STALE_AFTER = "3m"  # no heartbeat for this long = not healthy
+
+# Enough input to judge the parser by. On macOS 27.2.1 a run sees about 20
+# requests per 350 log lines, and stores about 1 decision per 11 requests.
+FORMAT_MIN_RECORDS = 2000
+FORMAT_MIN_REQUESTS = 2000
+
+
+def log_format(records: int | None, requests: int | None, decisions: int | None) -> str:
+    """Does Sticky still understand this macOS's permissions log?
+
+    "recognised", "unrecognised" (log lines arrive, but no requests are
+    found in them, or requests are found but none can be tied to an app), or
+    "checking" (not enough input yet). A macOS update that renames the lines
+    Sticky depends on shows up here, unlike the list of unused line
+    templates, which grows all the time.
+    """
+    records, requests, decisions = records or 0, requests or 0, decisions or 0
+    if requests == 0:
+        return "unrecognised" if records >= FORMAT_MIN_RECORDS else "checking"
+    if decisions == 0:
+        return "unrecognised" if requests >= FORMAT_MIN_REQUESTS else "checking"
+    return "recognised"
 
 
 def pid_alive(pid: int | None) -> bool:
@@ -57,6 +79,7 @@ def recorder_health(store: Store, agent_installed: bool, agent_loaded: bool) -> 
         requests=run["requests"],
         decisions=run["decisions"],
         restarts=run["restarts"],
+        log_format=log_format(run["records"], run["requests"], run["decisions"]),
     )
     return health
 
@@ -226,9 +249,9 @@ def build_report(
 
     installed, loaded = agent_state()
     cutoff = None if since in (None, "all") else ts_ago(parse_duration(since))
-    rows = store.query_events(since=cutoff)
+    rows = store.query_events()  # all history; the window is applied after diagnosis
     clients = {r["client_id"] for r in rows if r["client_id"]}
-    results = diagnose(rows, {c: store.identities_for(c) for c in clients})
+    results = diagnose_window(rows, {c: store.identities_for(c) for c in clients}, since=cutoff)
     ignores = [dict(r) for r in store.list_ignores()]
     hidden: dict[int, int] = {}  # ignore id -> findings it currently hides
 

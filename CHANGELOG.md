@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Fix:** recorded data is deleted after 30 days, as promised, even when the recorder runs for weeks. It used to be deleted only when the recorder or `log stream` restarted.
+- **Fix:** a problem keeps the same identity while it lasts, so it's no longer announced again and "Ignore This Time" no longer wears off as older history ages out or when you pick a shorter history in Settings. Diagnosis now uses all recorded history, and the history setting only chooses what's shown. Problems that started before Sticky was recording are keyed as "earlier"; findings you ignored once that way may be shown one more time.
+- **Fix:** `sticky why APP` now reports "macOS blamed a different app": it compares the app with every other recorded app, as the Mac app always did.
+- **Fix:** every problem has a System Settings button: new pages for Desktop, Documents and Downloads folders, network and removable volumes, Bluetooth, Speech Recognition, Media & Apple Music, App Management, system audio recording, Focus, Motion, Home, Location, Remote Desktop and Passkeys. Permissions without a list of their own (such as "Other apps' data") open Privacy & Security, and their fix no longer tells you to remove and re-add the app.
+- **New:** `sticky status` and the app warn when Sticky reads the log but finds no permission decisions in it, which is what a macOS log-format change looks like. The list of log lines Sticky doesn't use, which always grows and was no use as a warning, moved to `sticky status --verbose`.
+
 ## 0.3.1
 
 - **New menu bar icon:** the app icon's taped-on switch instead of a shield. On and taped while recording, a dot when something needs attention, and switched off when Sticky isn't recording.

@@ -183,11 +183,22 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"Last log line:    {_age(h['last_record'])}; heartbeat {_age(h['heartbeat'])}")
         print(f"This run:         {h['records']} log lines, {h['requests']} requests, "
               f"{h['decisions']} decisions stored, {h['restarts']} restarts of log stream")
-        unknown = store.top_unrecognised()
-        if unknown:
-            print("Unrecognised log lines (most common):")
-            for row in unknown:
-                print(f"  {row['count']:>7}  {_short(row['template'].replace(chr(10), ' '), 90)}")
+        fmt = h["log_format"]
+        print("Log format:       " + {
+            "recognised": "recognised",
+            "checking": "checking (not enough log lines yet)",
+            "unrecognised": "NOT RECOGNISED: Sticky reads the log but finds no permission decisions "
+                            "in it. A macOS update may have changed the format; please open an issue "
+                            "at https://github.com/amansriven/Sticky/issues with `sticky status --verbose`.",
+        }[fmt])
+        if args.verbose:
+            unknown = store.top_unrecognised(10)
+            if unknown:
+                print("Log lines Sticky doesn't use (most common; most are harmless):")
+                for row in unknown:
+                    print(f"  {row['count']:>7}  {_short(row['template'].replace(chr(10), ' '), 90)}")
+        if fmt == "unrecognised":
+            return 1
         return 0 if h["state"] == "running" else 1
 
 
@@ -242,7 +253,7 @@ def _print_identity(ident, indent: str = "  ") -> None:
 
 
 def cmd_why(args: argparse.Namespace) -> int:
-    from .diagnose import diagnose, ignored_by
+    from .diagnose import diagnose_window, ignored_by
     from .identity import inspect
 
     try:
@@ -252,9 +263,12 @@ def cmd_why(args: argparse.Namespace) -> int:
         return 2
 
     with _open_store(args) as store:
-        rows = store.query_events(since=since, client=args.app)
+        # Every app's history, not just this one's: R1c compares apps, and a
+        # problem's start can be older than the window.
+        rows = store.query_events()
         clients = {r["client_id"] for r in rows if r["client_id"]}
-        results = diagnose(rows, {c: store.identities_for(c) for c in clients})
+        results = diagnose_window(rows, {c: store.identities_for(c) for c in clients},
+                                  since=since, app=args.app)
         ignores = [dict(r) for r in store.list_ignores()]
         hidden = 0
         if not args.include_ignored:
@@ -509,6 +523,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_unignore)
 
     p = sub.add_parser("status", help="is the recorder running and healthy?")
+    p.add_argument("--verbose", action="store_true",
+                   help="also list the log lines Sticky doesn't use (for bug reports)")
     p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("install-agent", help="run the recorder in the background from login")

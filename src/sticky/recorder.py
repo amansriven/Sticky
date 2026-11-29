@@ -80,6 +80,7 @@ class Recorder:
         self.skipped = 0  # requests not stored: no decision, entitlement shortcuts, no app
         self.counts = {"records": 0, "requests": 0, "decisions": 0, "restarts": 0}
         self.last_record: str | None = None
+        self._last_purge = time.monotonic()
 
     # Control --------------------------------------------------------------------
     def stop(self) -> None:
@@ -100,9 +101,9 @@ class Recorder:
         self.log(f"recorder started (run {self.run_id}, db {self.store.path}, purged {purged} old "
                  f"events" + (f", removed {pruned} stored entitlement/unattributed rows" if pruned else "")
                  + ")")
+        self._last_purge = time.monotonic()
         note = "stopped"
         failures = 0
-        last_purge = time.monotonic()
         try:
             while not self._stop.is_set():
                 started = time.monotonic()
@@ -119,9 +120,6 @@ class Recorder:
                 self.log(f"log stream exited with {code}; restarting in {delay:.0f}s")
                 if self._stop.wait(delay):
                     break
-                if time.monotonic() - last_purge > PURGE_EVERY_SECONDS:
-                    self.store.purge()
-                    last_purge = time.monotonic()
         finally:
             self._heartbeat(ended_at=now_ts(), note=note)
             self.log(f"recorder stopped: {self.counts}, not stored: {self.skipped}")
@@ -156,6 +154,7 @@ class Recorder:
                     for ev in asm.expire(ts_ago(OPEN_REQUEST_TIMEOUT)):
                         self._save(ev)
                     self._flush_health(asm)
+                    self._purge_if_due()
                     next_beat = time.monotonic() + HEARTBEAT_SECONDS
                 if self._stop.is_set():
                     break
@@ -172,6 +171,20 @@ class Recorder:
                 code = self._proc.wait()
             self._proc.stdout.close()
         return code
+
+    def _purge_if_due(self) -> None:
+        """Delete events past the retention period about once a day.
+
+        Checked on the heartbeat, inside the stream: a healthy ``log stream``
+        can run for weeks without exiting, so purging only between streams
+        (or at start) would keep data far longer than 30 days.
+        """
+        if time.monotonic() - self._last_purge < PURGE_EVERY_SECONDS:
+            return
+        self._last_purge = time.monotonic()
+        removed = self.store.purge()
+        if removed:
+            self.log(f"purged {removed} events older than the retention period")
 
     # Storage --------------------------------------------------------------------
     def _save(self, ev: Event) -> None:

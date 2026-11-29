@@ -125,6 +125,10 @@ struct OverviewPage: View {
             if let r = model.report {
                 Section { HeroRow(model: model, report: r) }
 
+                if r.recorder.logFormatUnrecognised {
+                    Section { LogFormatWarningRow() }
+                }
+
                 if let activity = r.activity {
                     Section {
                         StatsRow(totals: activity.totals)
@@ -714,6 +718,26 @@ struct TimelineRow: View {
 }
 
 // MARK: - Shared pieces
+
+/// Shown when the recorder reads the log but finds no permission decisions.
+struct LogFormatWarningRow: View {
+    static let issuesURL = URL(string: "https://github.com/amansriven/Sticky/issues")!
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.problem)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Sticky doesn't recognise this Mac's permissions log").font(.headline)
+                Text("It's reading the log but finds no permission decisions in it, so it can't explain anything. A macOS update may have changed the log format. Please report it with the output of `sticky status --verbose`.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Report") { NSWorkspace.shared.open(Self.issuesURL) }
+        }
+        .padding(.vertical, 2)
+    }
+}
 
 struct NotificationsOffRow: View {
     var body: some View {

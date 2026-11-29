@@ -54,6 +54,12 @@ struct SettingsView: View {
             Section("Recorder") {
                 if let h = model.report?.recorder {
                     LabeledContent("Status", value: h.isRecording ? "Recording" : "Not recording")
+                    if let format = h.logFormat {
+                        LabeledContent("Log format", value: [
+                            "recognised": "Recognised", "checking": "Checking…",
+                            "unrecognised": "Not recognised: please report it",
+                        ][format] ?? format)
+                    }
                     LabeledContent("Sticky engine", value: model.report.map { "sticky \($0.stickyVersion)" } ?? "–")
                 }
                 LabeledContent("Command", value: StickyCLI.locate() ?? "Not found")

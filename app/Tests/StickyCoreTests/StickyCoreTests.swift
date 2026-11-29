@@ -18,6 +18,15 @@ func fixtureReport() throws -> Report {
         #expect(r.recorder.agentInstalled)
         #expect(r.recorder.records == 330)
         #expect(r.problems.count == 1)
+        // This fixture predates the log-format check: no warning.
+        #expect(r.recorder.logFormat == nil)
+        #expect(!r.recorder.logFormatUnrecognised)
+    }
+
+    @Test func logFormatWarning() throws {
+        let json = #"{"state": "running", "agent_installed": true, "agent_loaded": true, "decisions_total": 0, "log_format": "unrecognised"}"#
+        let h = try Report.decoder.decode(RecorderHealth.self, from: Data(json.utf8))
+        #expect(h.logFormatUnrecognised)
     }
 
     @Test func problemCarriesEverythingTheMenuShows() throws {

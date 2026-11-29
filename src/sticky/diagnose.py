@@ -88,22 +88,44 @@ SERVICE_NAMES = {
     "kTCCServiceBluetoothPeripheral": "Bluetooth",
 }
 
-# Anchors for x-apple.systempreferences:com.apple.preference.security?<anchor>
+# Anchors for x-apple.systempreferences:com.apple.preference.security?<anchor>.
+# Each one appears in macOS 27.2.1's SecurityPrivacyExtension.appex. Services
+# without a list of their own in System Settings (such as "Other apps' data")
+# open the Privacy & Security page instead.
 SETTINGS_ANCHORS = {
     "kTCCServiceAppleEvents": "Privacy_Automation",
     "kTCCServiceAccessibility": "Privacy_Accessibility",
     "kTCCServicePostEvent": "Privacy_Accessibility",
     "kTCCServiceListenEvent": "Privacy_ListenEvent",
     "kTCCServiceScreenCapture": "Privacy_ScreenCapture",
+    "kTCCServiceAudioCapture": "Privacy_AudioCapture",
     "kTCCServiceSystemPolicyAllFiles": "Privacy_AllFiles",
+    "kTCCServiceSystemPolicyDesktopFolder": "Privacy_DesktopFolder",
+    "kTCCServiceSystemPolicyDocumentsFolder": "Privacy_DocumentsFolder",
+    "kTCCServiceSystemPolicyDownloadsFolder": "Privacy_DownloadsFolder",
+    "kTCCServiceSystemPolicyNetworkVolumes": "Privacy_NetworkVolume",
+    "kTCCServiceSystemPolicyRemovableVolumes": "Privacy_RemovableVolume",
+    "kTCCServiceSystemPolicyAppBundles": "Privacy_AppBundles",
     "kTCCServiceCamera": "Privacy_Camera",
     "kTCCServiceMicrophone": "Privacy_Microphone",
     "kTCCServiceAddressBook": "Privacy_Contacts",
     "kTCCServiceCalendar": "Privacy_Calendars",
     "kTCCServiceReminders": "Privacy_Reminders",
     "kTCCServicePhotos": "Privacy_Photos",
+    "kTCCServicePhotosAdd": "Privacy_Photos",
+    "kTCCServiceMediaLibrary": "Privacy_Media",
+    "kTCCServiceBluetoothAlways": "Privacy_Bluetooth",
+    "kTCCServiceBluetoothPeripheral": "Privacy_Bluetooth",
+    "kTCCServiceSpeechRecognition": "Privacy_SpeechRecognition",
+    "kTCCServiceFocusStatus": "Privacy_Focus",
+    "kTCCServiceMotion": "Privacy_Motion",
+    "kTCCServiceWillow": "Privacy_HomeKit",
+    "kTCCServiceLocation": "Privacy_LocationServices",
+    "kTCCServiceRemoteDesktop": "Privacy_RemoteDesktop",
+    "kTCCServiceWebBrowserPublicKeyCredential": "Privacy_PasskeyAccess",
     "kTCCServiceDeveloperTool": "Privacy_DevTools",
 }
+PRIVACY_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security"
 
 # Services macOS checks without ever prompting; a "deny" there is the default,
 # not something the user chose.
@@ -135,8 +157,17 @@ def service_name(service: str | None) -> str:
 
 
 def settings_url(service: str | None) -> str:
-    anchor = SETTINGS_ANCHORS.get(service or "", "Privacy")
-    return f"x-apple.systempreferences:com.apple.preference.security?{anchor}"
+    """The System Settings page that lists apps for this permission, else
+    Privacy & Security itself."""
+    anchor = SETTINGS_ANCHORS.get(service or "")
+    return f"{PRIVACY_SETTINGS_URL}?{anchor}" if anchor else PRIVACY_SETTINGS_URL
+
+
+def settings_page(service: str | None) -> str:
+    """Where ``settings_url`` goes, in words, for fix text."""
+    if (service or "") in SETTINGS_ANCHORS:
+        return f"System Settings → Privacy & Security → {service_name(service)}"
+    return "System Settings → Privacy & Security"
 
 
 def tccutil_command(service: str | None, client_id: str | None) -> str | None:
@@ -157,6 +188,10 @@ class Finding:
     fix: list[str] = field(default_factory=list)
     when: str | None = None  # timestamp of the latest event the finding is about
     began: str | None = None  # when the problem started; stable while it lasts
+    # True when the problem started before the oldest recorded event (denied
+    # before Sticky was recording, or the start was purged). ``began`` is then
+    # None and the key says "earlier", so it doesn't move as history ages out.
+    began_unknown: bool = False
     # Buttons for a UI: {"kind": "open_url" | "copy", "label": …, "value": …}
     actions: list[dict] = field(default_factory=list)
     # What a UI can draw instead of prose, e.g.
@@ -167,7 +202,8 @@ class Finding:
     @property
     def key(self) -> str:
         """Identifies one occurrence of a problem across refreshes (for notifications)."""
-        return f"{self.rule}|{self.client_id}|{self.service}|{self.target}|{self.began or self.when}"
+        since = self.began or ("earlier" if self.began_unknown else self.when)
+        return f"{self.rule}|{self.client_id}|{self.service}|{self.target}|{since}"
 
     def to_dict(self) -> dict:
         d = dict(self.__dict__)
@@ -318,10 +354,11 @@ def diagnose_group(g: Group, all_groups: list[Group] | None = None,
 
 
 def _actions_for(f: Finding) -> list[dict]:
-    actions = []
-    if f.service in SETTINGS_ANCHORS:
-        actions.append({"kind": "open_url", "label": f"Open {service_name(f.service)} settings",
-                        "value": settings_url(f.service)})
+    # Every problem gets a Settings button: the permission's own page when
+    # System Settings has one, else Privacy & Security.
+    label = (f"Open {service_name(f.service)} settings" if f.service in SETTINGS_ANCHORS
+             else "Open Privacy & Security settings")
+    actions = [{"kind": "open_url", "label": label, "value": settings_url(f.service)}]
     if f.rule in ("R2", "R6", "R7") and (cmd := tccutil_command(f.service, f.client_id)):
         actions.append({"kind": "copy", "label": "Copy reset command", "value": cmd})
     return actions
@@ -400,14 +437,17 @@ def _silent_denial(g: Group, last: dict, denied_at: dict | None, streak: int,
         n = len(refused) or 1
         detail.append(f"macOS won't ask again: {n} request{'s' if n != 1 else ''} since "
                       f"{'were' if n != 1 else 'was'} refused without a prompt.")
-    fix = [f"Turn it on in System Settings → Privacy & Security → {service_name(g.service)}: "
-           f"open \"{settings_url(g.service)}\""]
+    fix = [f"Turn it on in {settings_page(g.service)}: open \"{settings_url(g.service)}\""]
     if cmd := tccutil_command(g.service, g.client_id):
         fix.append(f"Or make macOS ask again: {cmd}"
                    + (" (resets this app's Automation for every target)"
                       if g.service == "kTCCServiceAppleEvents" else ""))
-    began = (denied_at or g.events[streak])["ts_start"]
-    return Finding("R2", "problem", **base, when=last["ts_start"], began=began,
+    # Without a recorded "Don't Allow", the problem began with the first
+    # refusal after something else; if it's refused as far back as Sticky has
+    # records, it began earlier.
+    start = denied_at or (g.events[streak] if streak > 0 else None)
+    return Finding("R2", "problem", **base, when=last["ts_start"],
+                   began=start["ts_start"] if start else None, began_unknown=start is None,
                    title="Denied: requests are refused silently", detail=detail, fix=fix)
 
 
@@ -423,9 +463,9 @@ def _lost_permission(g: Group, last: dict, allowed: dict, streak: int, base: dic
                 f"without a prompt.",
                 f"Either it was switched off in System Settings → {name}, the saved approval was "
                 f"reset, or the app changed in a way the log didn't show."],
-        fix=[f"Check System Settings → Privacy & Security → {name} "
-             f"(open \"{settings_url(g.service)}\"). If it's on, remove it with − and add it "
-             f"again with +."],
+        fix=[f"Check {settings_page(g.service)} (open \"{settings_url(g.service)}\")."
+             + (" If it's on, remove it with − and add it again with +."
+                if g.service in SETTINGS_ANCHORS else "")],
     )
 
 
@@ -435,9 +475,10 @@ def _not_for_this_build(g: Group, base: dict) -> Finding | None:
     last = g.latest
     if last.get("final_auth") != 0 or last.get("stored_dr_status") != REQUIREMENT_FAILED:
         return None
-    first_fail = next(e for e in g.events
-                      if e.get("final_auth") == 0 and e.get("stored_dr_status") == REQUIREMENT_FAILED
-                      and e["ts_start"] >= _last_allowed_ts(g))
+    fail_at = next(i for i, e in enumerate(g.events)
+                   if e.get("final_auth") == 0 and e.get("stored_dr_status") == REQUIREMENT_FAILED
+                   and e["ts_start"] >= _last_allowed_ts(g))
+    first_fail = g.events[fail_at]
     allowed_before = [e for e in g.events
                       if e["ts_start"] < first_fail["ts_start"] and e.get("final_auth") == 2]
     n = sum(1 for e in g.events if e["ts_start"] >= first_fail["ts_start"]
@@ -464,7 +505,9 @@ def _not_for_this_build(g: Group, base: dict) -> Finding | None:
     if (last.get("client_dr") or last.get("stored_dr") or "").startswith("cdhash"):
         fix.append("To stop this after every rebuild, sign with a stable identity (Developer ID "
                    "or Apple Development certificate) instead of ad-hoc.")
-    return Finding("R6", "problem", **base, when=last["ts_start"], began=first_fail["ts_start"],
+    known = fail_at > 0  # else it failed as far back as Sticky has records
+    return Finding("R6", "problem", **base, when=last["ts_start"],
+                   began=first_fail["ts_start"] if known else None, began_unknown=not known,
                    title="Switched on, but not for this build", detail=detail, fix=fix,
                    evidence={"kind": "builds", "approved": last.get("stored_dr"),
                              "current": last.get("client_dr")})
@@ -487,7 +530,7 @@ def _kept_after_rebuild(g: Group, builds: list[Mapping], base: dict) -> Finding 
     if not current["dr"] or current["dr"] == approved["client_dr"]:
         return None
     return Finding(
-        "R5", "info", **base, when=last["ts_start"],
+        "R5", "info", **base, when=last["ts_start"], began=current["first_seen"],
         evidence={"kind": "builds", "approved": approved["client_dr"], "current": current["dr"]},
         title="Kept its permission after a rebuild",
         detail=[f"You approved the build signed as {_short_dr(approved['client_dr'])} "
@@ -558,3 +601,37 @@ def diagnose(events: Iterable[Mapping],
     groups = group_events(events)
     builds = builds or {}
     return [(g, diagnose_group(g, groups, builds.get(g.client_id))) for g in groups]
+
+
+def _matches(g: Group, query: str) -> bool:
+    """``sticky why`` matching: the query is part of the bundle id, path or name."""
+    q = query.lower()
+    return q in g.client_id.lower() or any(
+        q in (e.get(k) or "").lower() for e in g.events for k in ("client_path", "client_name"))
+
+
+def diagnose_window(events: Iterable[Mapping],
+                    builds: Mapping[str, list[Mapping]] | None = None,
+                    since: str | None = None,
+                    app: str | None = None) -> list[tuple[Group, list[Finding]]]:
+    """Diagnose over all of ``events``, then keep what happened since ``since``.
+
+    Rules need history from before the window: when a denial began, whether
+    the app was allowed before, which app was allowed for the same tool
+    (R1c). Diagnosing only the window's events would move each problem's
+    start (and so its key, its notification and "Ignore This Time") as the
+    window slides. Returned groups hold only the window's events; findings
+    whose latest event is older than the window are dropped.
+
+    ``app`` keeps only groups whose bundle id, path or name contains it.
+    """
+    out = []
+    for g, findings in diagnose(events, builds):
+        if app and not _matches(g, app):
+            continue
+        recent = [e for e in g.events if since is None or e["ts_start"] >= since]
+        if not recent:
+            continue
+        kept = [f for f in findings if since is None or (f.when or recent[-1]["ts_start"]) >= since]
+        out.append((Group(g.client_id, g.service, g.target, recent), kept))
+    return out

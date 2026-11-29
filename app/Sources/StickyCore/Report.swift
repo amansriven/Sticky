@@ -41,8 +41,13 @@ public struct RecorderHealth: Decodable, Sendable {
     public let requests: Int?
     public let decisions: Int?
     public let restarts: Int?
+    /// recognised | unrecognised | checking (sticky 0.3.2+; nil from older engines)
+    public let logFormat: String?
 
     public var isRecording: Bool { state == "running" }
+    /// The recorder reads the log but finds no decisions: a macOS update may
+    /// have changed the log format.
+    public var logFormatUnrecognised: Bool { logFormat == "unrecognised" }
 }
 
 public struct Activity: Decodable, Sendable, Hashable {

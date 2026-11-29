@@ -85,7 +85,7 @@ Recording runs in the background as you, with no `sudo` and no Full Disk Access.
 | 📉 | **Lost a permission it had** | A permission that's off by default, like Full Disk Access, was allowed before and is denied now. |
 | ℹ️ | **Kept its permission after a rebuild** | For information: macOS carried an approval over to a new build. |
 
-Every finding comes with steps and a button for the exact System Settings page, or the `tccutil` command that resets just that app. Sticky ignores refusals that are simply the default, such as Apple's own background services checking Full Disk Access. You can also **ignore** any finding yourself: once, for one of an app's permissions, or for the whole app.
+Every problem comes with steps and a button for the System Settings page that lists the permission (or Privacy & Security, for permissions without a list), plus the `tccutil` command that resets just that app where one applies. Sticky ignores refusals that are simply the default, such as Apple's own background services checking Full Disk Access. You can also **ignore** any finding yourself: once, for one of an app's permissions, or for the whole app.
 
 ## The Mac app
 
@@ -134,7 +134,7 @@ BrokenTool  (dev.sticky.brokentool 1.0)
 | `sticky why APP` | Explain every permission an app asked for, with fixes. `APP` is a name, bundle id or path fragment. `--include-ignored` shows ignored findings too. |
 | `sticky inspect PATH\|BUNDLE-ID` | An app's signing identity, and whether its permissions will survive updates |
 | `sticky log` | Timeline of decisions: `--since 2h`, `--client`, `--service`, `--outcome denied`, `--json` |
-| `sticky status` | Is the recorder running? When did it last see a log line? |
+| `sticky status` | Is the recorder running, and does it still recognise the log format? `--verbose` lists log lines Sticky doesn't use |
 | `sticky ignore KEY` | Ignore one finding once (keys appear in `sticky why APP --json`) |
 | `sticky ignore --app ID [--service NAME] [--target ID]` | Always ignore one of an app's permissions, or the whole app |
 | `sticky ignores` · `sticky unignore ID` | List ignore rules, or remove one |
@@ -154,7 +154,7 @@ BrokenTool  (dev.sticky.brokentool 1.0)
 ## Requirements and limits
 
 - **macOS 27,** tested on 27.2.1. Earlier versions are untested.
-- **The permissions log format is undocumented** and can change in any macOS update. `sticky status` lists log lines Sticky didn't recognise. If that list grows after an update, please [open an issue](https://github.com/amansriven/Sticky/issues).
+- **The permissions log format is undocumented** and can change in any macOS update. `sticky status` (and the app) warns if Sticky reads the log but no longer finds permission decisions in it. If you see that after an update, please [open an issue](https://github.com/amansriven/Sticky/issues) with the output of `sticky status --verbose`.
 
 <details>
 <summary><strong>Uninstall</strong></summary>

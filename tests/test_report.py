@@ -192,5 +192,32 @@ class PlatformFlagTests(unittest.TestCase):
             self.assertEqual(flags[other], {False}, other)
 
 
+class LogFormatTests(unittest.TestCase):
+    def test_log_format_verdicts(self):
+        from sticky.report import log_format
+
+        self.assertEqual(log_format(330, 10, 8), "recognised")
+        self.assertEqual(log_format(500, 0, 0), "checking")
+        self.assertEqual(log_format(50_000, 0, 0), "unrecognised")  # lines, but no requests found
+        self.assertEqual(log_format(50_000, 3_000, 0), "unrecognised")  # requests, but no app
+        self.assertEqual(log_format(None, None, None), "checking")
+
+    def test_status_reports_the_format(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = Path(tmp.name) / "s.db"
+        with Store(db) as store:
+            run = store.start_run(0)
+            store.update_run(run, records=50_000, requests=0, decisions=0, ended_at="2026-11-11")
+            store.add_unrecognised({"REQUEST_MSG: msgID=%{public}s": 7})
+        for verbose in (False, True):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = cli.main(["--db", str(db), "status", *(["--verbose"] if verbose else [])])
+            self.assertEqual(code, 1)
+            self.assertIn("Log format:       NOT RECOGNISED", out.getvalue())
+            self.assertEqual("REQUEST_MSG" in out.getvalue(), verbose)
+
+
 if __name__ == "__main__":
     unittest.main()

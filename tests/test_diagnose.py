@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from sticky import cli
-from sticky.diagnose import diagnose, group_events, settings_url, tccutil_command
+from sticky.diagnose import diagnose, diagnose_window, group_events, settings_url, tccutil_command
 from sticky.identity import code_path_for, inspect, parse_codesign_details, parse_requirement, Identity
 from sticky.recorder import Recorder
 from sticky.store import Store
@@ -403,6 +403,102 @@ class WhyCommandTests(unittest.TestCase):
     def test_why_json(self):
         _, out = self.run_cli("why", "claude", "--since", "all", "--json")
         self.assertIn('"rule": "R2"', out)
+
+
+class HistoryWindowTests(unittest.TestCase):
+    """Problems keep one key while they last, whatever part of history is shown
+    or kept: the key drives notifications and "Ignore This Time"."""
+
+    MIC = dict(service="kTCCServiceMicrophone", target=None)
+
+    def key(self, events, since=None):
+        (f,) = [f for _, fs in diagnose_window(events, since=since) for f in fs if f.severity == "problem"]
+        return f.key
+
+    def test_denied_since_before_recording_keeps_its_key(self):
+        events = [ev(t, "denied", **self.MIC) for t in ("01:00:00", "05:00:00", "09:00:00", "12:00:00")]
+        keys = {self.key(events), self.key(events, since="2026-11-11 08:00:00.000"),
+                self.key(events[1:]),  # the oldest event was purged
+                self.key(events[2:], since="2026-11-11 10:00:00.000")}
+        self.assertEqual(keys, {f"R2|{CLAUDE}|kTCCServiceMicrophone|None|earlier"})
+
+    def test_denial_after_an_allowed_request_starts_there(self):
+        events = [ev("01:00:00", "allowed", **self.MIC)] + [
+            ev(t, "denied", **self.MIC) for t in ("05:00:00", "09:00:00")]
+        self.assertTrue(self.key(events).endswith("|2026-11-11 05:00:00.000"))
+        # The window no longer shows the allowed request; the start doesn't move.
+        self.assertEqual(self.key(events, since="2026-11-11 08:00:00.000"), self.key(events))
+
+    def test_not_for_this_build_from_the_first_record(self):
+        acc = dict(service="kTCCServiceAccessibility", target=None, preflight=True)
+        events = [dict(ev(t, "denied", dr="b", **acc), stored_dr="a", stored_dr_status=-67050)
+                  for t in ("06:00:00", "07:00:00", "08:00:00")]
+        self.assertTrue(self.key(events).endswith("|earlier"))
+        self.assertEqual(self.key(events[1:]), self.key(events))
+
+    def test_window_drops_old_groups_and_findings(self):
+        old = ev("01:00:00", "allowed", target="com.apple.Safari")
+        recent = [ev("09:00:00", "prompted-denied"), ev("10:00:00", "denied")]
+        results = diagnose_window([old, *recent], since="2026-11-11 08:00:00.000")
+        self.assertEqual([(g.target, len(g.events)) for g, _ in results], [("com.apple.finder", 2)])
+
+    def test_app_filter_matches_id_path_or_name(self):
+        events = [ev("09:00:00", "allowed", client="com.example.one", path="/Apps/Tool.app"),
+                  ev("09:00:00", "allowed", client="com.example.two", path="/Apps/Other.app")]
+        clients = lambda q: [g.client_id for g, _ in diagnose_window(events, app=q)]  # noqa: E731
+        self.assertEqual(clients("TWO"), ["com.example.two"])
+        self.assertEqual(clients("tool.app"), ["com.example.one"])
+
+
+class SettingsButtonTests(unittest.TestCase):
+    def problem(self, service, client=CLAUDE):
+        events = [ev("09:00:00", "prompted-denied", service=service, target=None, client=client),
+                  ev("10:00:00", "denied", service=service, target=None, client=client)]
+        ((_, (f,)),) = diagnose(events)
+        return f
+
+    def test_every_problem_opens_settings(self):
+        for service, anchor in [("kTCCServiceSystemPolicyDesktopFolder", "Privacy_DesktopFolder"),
+                                ("kTCCServiceBluetoothAlways", "Privacy_Bluetooth"),
+                                ("kTCCServiceSpeechRecognition", "Privacy_SpeechRecognition"),
+                                ("kTCCServiceMediaLibrary", "Privacy_Media")]:
+            f = self.problem(service)
+            self.assertEqual(f.actions[0]["value"], settings_url(service))
+            self.assertTrue(f.actions[0]["value"].endswith("?" + anchor), service)
+
+    def test_permission_without_a_settings_list_opens_privacy(self):
+        f = self.problem("kTCCServiceSystemPolicyAppDataDetailed", client="/usr/local/bin/tool")
+        self.assertEqual(f.actions, [{"kind": "open_url", "label": "Open Privacy & Security settings",
+                                      "value": "x-apple.systempreferences:com.apple.preference.security"}])
+
+    def test_lost_permission_without_a_list_doesnt_mention_plus_minus(self):
+        svc = dict(service="kTCCServiceSystemPolicyAppDataDetailed", target=None)
+        ((_, (f,)),) = diagnose([ev("09:00:00", "allowed", **svc), ev("10:00:00", "denied", **svc)])
+        self.assertEqual(f.rule, "R7")
+        self.assertNotIn("−", f.fix[0])
+        self.assertIn("System Settings → Privacy & Security (open", f.fix[0])
+
+
+class WhySeesOtherAppsTests(unittest.TestCase):
+    def test_why_reports_blamed_on_a_different_app(self):
+        from sticky.assembler import Event
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = Path(tmp.name) / "s.db"
+        with Store(db) as store:
+            for tid, (client, prompted) in enumerate([("com.apple.Terminal", False),
+                                                      ("com.googlecode.iterm2", True)]):
+                store.insert_event(Event(
+                    tccd_pid=1, tid=tid, ts_start=f"2026-11-11 1{tid}:00:00.000",
+                    function="TCCAccessRequest", service="kTCCServiceSystemPolicyDesktopFolder",
+                    client_id=client, requesting_id="com.example.cli", prompted=prompted,
+                    auth_after=2))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.main(["--db", str(db), "why", "iterm2", "--since", "all"])
+        self.assertIn("Asked again: macOS blamed com.googlecode.iterm2 this time", out.getvalue())
+        self.assertNotIn("Terminal  (", out.getvalue())  # only the app asked about is listed
 
 
 if __name__ == "__main__":
