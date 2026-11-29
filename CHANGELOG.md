@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - **Fix:** recorded data is deleted after 30 days, as promised, even when the recorder runs for weeks. It used to be deleted only when the recorder or `log stream` restarted.
 - **Fix:** a problem keeps the same identity while it lasts, so it's no longer announced again and "Ignore This Time" no longer wears off as older history ages out or when you pick a shorter history in Settings. Diagnosis now uses all recorded history, and the history setting only chooses what's shown. Problems that started before Sticky was recording are keyed as "earlier"; findings you ignored once that way may be shown one more time.
